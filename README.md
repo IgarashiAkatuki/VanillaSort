@@ -10,6 +10,16 @@ VanillaSort combines **VanillaDet** spike detection, **HuiduRep** waveform repre
   <em>Meet Vanilla, our lovely Maine Coon! 🤍</em>
 </p>
 
+## What's new in 0.3.0
+
+**Over 2× as fast as VanillaSort 0.2.2** in our multichannel benchmarks, the new engine tracks drift, matches voltage templates across the probe, and recovers weak units from the residual signal.
+
+**Revisit your sorting parameters when upgrading.** Start with `vanillasort.sort(recording)` on a representative recording. With the published models and default settings, `pipeline="auto"` selects the full engine for 30 kHz recordings with at least four channels and at least one second per segment. Custom gates, fixed-K merging, and `neighborhood_mode="cover"` select the local pipeline. See the [upgrade notes](https://github.com/IgarashiAkatuki/VanillaSort/releases/tag/v0.3.0) before reusing a 0.2.2 configuration.
+
+On 12 synthetic drifting recordings of 600 seconds each (six 128-channel and six 256-channel), VanillaSort averaged **0.9343 micro F1** and **0.9024 macro F1**. Both scores were higher than those of the two Kilosort4 settings shown below. Kilosort4 finished sooner, averaging 505–561 seconds per recording versus 1,102 seconds for VanillaSort.
+
+[![Mean runtime and F1, precision and recall for VanillaSort 0.3.0 and Kilosort4 across 12 drifting recordings](https://raw.githubusercontent.com/IgarashiAkatuki/VanillaSort/v0.3.0/assets/pareto_vs_ks4_12x600s.jpg)](https://github.com/IgarashiAkatuki/VanillaSort/releases/download/v0.3.0/pareto_vs_ks4_12x600s.svg)
+
 ## Wiki
 
 [English Wiki](https://github.com/IgarashiAkatuki/VanillaSort/wiki/English-Wiki) · [中文 Wiki](https://github.com/IgarashiAkatuki/VanillaSort/wiki/%E4%B8%AD%E6%96%87-Wiki)

@@ -10,6 +10,16 @@ VanillaSort 将 **VanillaDet** 尖峰检测、**HuiduRep** 波形表征和 **Van
   <em>认识 Vanilla，我们可爱的缅因猫！🤍</em>
 </p>
 
+## 0.3.0 版本亮点
+
+在我们的多通道基准测试中，**VanillaSort 0.3.0 的运行速度超过 0.2.2 的两倍**。新引擎可跟踪漂移，在整个探针上进行电压模板匹配，并从残差信号中找回较弱的单元。
+
+**升级后建议重新评估分选参数。** 先选一段有代表性的记录，用 `vanillasort.sort(recording)` 试跑。使用已发布的模型和默认参数时，对于至少 4 个通道、每个 segment 至少 1 秒的 30 kHz 记录，`pipeline="auto"` 会选择完整引擎。自定义门控、固定 K 合并和 `neighborhood_mode="cover"` 会让自动模式选择局部流程。沿用旧配置前，请参阅[升级说明](https://github.com/IgarashiAkatuki/VanillaSort/releases/tag/v0.3.0)。
+
+在 12 段各 600 秒的合成漂移记录上（128 通道和 256 通道各 6 段），VanillaSort 的平均 **micro F1 为 0.9343**，**macro F1 为 0.9024**，两项均高于下图中的两种 Kilosort4 配置。Kilosort4 平均每段用时 505–561 秒，VanillaSort 为 1,102 秒。
+
+[![VanillaSort 0.3.0 与 Kilosort4 在 12 段漂移记录上的平均耗时、F1、精确率和召回率](https://raw.githubusercontent.com/IgarashiAkatuki/VanillaSort/v0.3.0/assets/pareto_vs_ks4_12x600s.jpg)](https://github.com/IgarashiAkatuki/VanillaSort/releases/download/v0.3.0/pareto_vs_ks4_12x600s.svg)
+
 ## Wiki
 
 [中文 Wiki](https://github.com/IgarashiAkatuki/VanillaSort/wiki/%E4%B8%AD%E6%96%87-Wiki) · [English Wiki](https://github.com/IgarashiAkatuki/VanillaSort/wiki/English-Wiki)
