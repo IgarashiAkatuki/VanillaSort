@@ -1,7 +1,7 @@
 """VanillaSort extracellular spike sorting."""
 
-__version__ = "0.2.2"
+__version__ = "0.3.0"
 
-from .api import sort
+from .api import sort, sort_recording
 
-__all__ = ["sort", "__version__"]
+__all__ = ["sort", "sort_recording", "__version__"]

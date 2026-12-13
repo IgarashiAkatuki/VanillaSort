@@ -1,4 +1,4 @@
-"""SpikeInterface recording/sorting adapter for the canonical inference pipeline."""
+"""SpikeInterface recording/sorting adapter for VanillaSort."""
 
 from __future__ import annotations
 
@@ -7,6 +7,159 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from spikeinterface.core import BaseRecording, BaseSorting
+
+
+def sort_recording(recording: BaseRecording, work_folder=None, **kwargs):
+    """Run the full 4-stage drift-aware VanillaSort engine directly.
+
+    Returns ``(sorting, audit, decisions, ledger, additions)``.
+    Accepts ``model="default"``, ``model_path=...``, ``device="auto"``,
+    ``verbose=False``, and all engine configuration keyword arguments.
+    """
+    from .engine.pipeline import sort_recording as _engine_sort_recording
+
+    return _engine_sort_recording(recording, work_folder, **kwargs)
+
+
+def _json_safe(value):
+    import numpy as np
+
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    if isinstance(value, float) and not np.isfinite(value):
+        return None
+    return value
+
+
+def _sort_full_engine(
+    recording: BaseRecording,
+    folder: Path | None,
+    *,
+    model,
+    model_path,
+    config,
+    model_info,
+    resolved_device,
+    seed: int,
+    verbose: bool,
+    detector_batch: int,
+    threshold,
+    engine_kwargs: dict | None,
+) -> BaseSorting:
+    import importlib.metadata
+    import json
+    from tempfile import TemporaryDirectory
+    import time
+
+    import numpy as np
+    from spikeinterface.core import NumpySorting, append_sortings
+
+    from . import __version__
+    from .engine.pipeline import sort_recording as _engine_sort_recording
+
+    fs = recording.get_sampling_frequency()
+    if abs(float(fs) - 30000.0) > 1e-6:
+        raise ValueError("The full drift-aware pipeline requires a 30000 Hz recording; use pipeline='local' otherwise")
+    if recording.get_num_channels() < 4:
+        raise ValueError("The full drift-aware pipeline requires at least four channels")
+
+    if folder is not None:
+        folder.mkdir(parents=True, exist_ok=True)
+
+    started = time.perf_counter()
+    n_seg = recording.get_num_segments()
+    channel_ids = np.asarray(recording.get_channel_ids())
+    locations = np.asarray(recording.get_channel_locations(), dtype=np.float64)
+
+    extra = dict(engine_kwargs or {})
+    extra.setdefault("gmm_seed", int(seed))
+    extra.setdefault("detector_batch", int(detector_batch))
+    extra.setdefault("device", str(resolved_device))
+    extra.setdefault("model", model)
+    extra.setdefault("model_path", model_path)
+    extra.setdefault("verbose", bool(verbose))
+    if threshold is not None:
+        extra.setdefault("detector_base", float(threshold))
+
+    seg_sortings = []
+    seg_audits = []
+    times_list = []
+    labels_list = []
+    next_unit = 0
+
+    with TemporaryDirectory(dir=folder if folder is not None else None, prefix="vs_work_") as tmp_dir:
+        tmp_root = Path(tmp_dir)
+        for seg in range(n_seg):
+            seg_rec = recording if n_seg == 1 else recording.select_segments([seg])
+            seg_work = tmp_root / f"seg{seg}"
+            seg_sorting, seg_audit, *_ = _engine_sort_recording(seg_rec, seg_work, **extra)
+            seg_audits.append(seg_audit)
+            sv = seg_sorting.to_spike_vector()
+            seg_units = np.asarray(seg_sorting.unit_ids)
+            if len(sv):
+                times = sv["sample_index"].astype(np.int64, copy=False)
+                labels = sv["unit_index"].astype(np.int64, copy=False) + next_unit
+            else:
+                times = np.empty(0, dtype=np.int64)
+                labels = np.empty(0, dtype=np.int64)
+            times_list.append(times)
+            labels_list.append(labels)
+            if n_seg == 1:
+                seg_sortings.append(seg_sorting)
+            else:
+                unit_dict = {
+                    int(next_unit + idx): times[labels == (next_unit + idx)]
+                    for idx in range(len(seg_units))
+                }
+                seg_sortings.append(NumpySorting.from_unit_dict(unit_dict, sampling_frequency=fs))
+            next_unit += len(seg_units)
+
+    sorting = seg_sortings[0] if n_seg == 1 else append_sortings(seg_sortings)
+    sorting.annotate(vanillasort_version=__version__, model_version=model_info["version"], pipeline="full")
+
+    if folder is not None:
+        sorting.save(folder=folder / "sorting")
+        np.savez_compressed(
+            folder / "events.npz",
+            sample_index=np.concatenate(times_list) if times_list else np.empty(0, dtype=np.int64),
+            unit_id=np.concatenate(labels_list) if labels_list else np.empty(0, dtype=np.int64),
+            segment_index=(
+                np.concatenate([np.full(len(t), s, dtype=np.int64) for s, t in enumerate(times_list)])
+                if times_list
+                else np.empty(0, dtype=np.int64)
+            ),
+        )
+        metadata = dict(
+            version=__version__,
+            pipeline="full",
+            model=model_info,
+            sampling_frequency=float(fs),
+            seed=int(seed),
+            device=str(resolved_device),
+            channel_ids=channel_ids.tolist(),
+            channel_locations=locations.tolist(),
+            segments=n_seg,
+            audits=_json_safe(seg_audits),
+            elapsed_seconds=time.perf_counter() - started,
+            config=config,
+            versions={
+                name: importlib.metadata.version(name)
+                for name in ("torch", "numpy", "scipy", "scikit-learn", "numba", "spikeinterface")
+            },
+        )
+        (folder / "run.json").write_text(
+            json.dumps(_json_safe(metadata), indent=2, allow_nan=False), encoding="utf-8"
+        )
+    sorting.register_recording(recording)
+    return sorting
 
 
 def sort(
@@ -27,11 +180,13 @@ def sort(
     primary_snr=None,
     secondary_snr=None,
     min_secondary_channels=None,
-    detector_batch=8,
+    detector_batch=None,
     embedding_batch=128,
     neighborhood_mode="dense",
     target_units=None,
     postprocessing=None,
+    pipeline="auto",
+    engine_kwargs=None,
 ) -> BaseSorting:
     """Sort a raw multichannel recording and return a SpikeInterface BaseSorting.
 
@@ -123,14 +278,19 @@ def sort(
     from .pipeline import run_pipeline
     from .postprocessing import InsufficientAnchorsError, _config, extract_postprocessing_waveforms, postprocess_fixed_k
 
+    if pipeline not in ("auto", "full", "local"):
+        raise ValueError("pipeline must be 'auto', 'full', or 'local'")
+    if engine_kwargs is not None and not isinstance(engine_kwargs, dict):
+        raise ValueError("engine_kwargs must be a dict")
     if not isinstance(recording, BaseRecording):
         raise TypeError("recording must be a SpikeInterface BaseRecording")
     fs = recording.get_sampling_frequency()
     if not np.isfinite(fs) or fs <= 0:
         raise ValueError("Sampling frequency must be finite and positive")
+    checked_det_batch = 8 if detector_batch is None else detector_batch
     for name, value, lower in (
         ("components", components, 2),
-        ("detector_batch", detector_batch, 1),
+        ("detector_batch", checked_det_batch, 1),
         ("embedding_batch", embedding_batch, 1),
         ("seed", seed, 0),
     ):
@@ -158,13 +318,6 @@ def sort(
         raise ValueError("Supported devices are cpu and cuda")
     if resolved_device.type == "cuda" and not torch.cuda.is_available():
         raise ValueError("CUDA is unavailable; use device='cpu'")
-    if verbose:
-        print(
-            f"VanillaSort: device={resolved_device}, {recording.get_num_channels()} channels, "
-            f"{recording.get_num_segments()} segments, {len(patches)} neighborhoods per segment",
-            flush=True,
-        )
-        print("Resolving model checkpoints (the first run may download weights)", flush=True)
     config, model_info = resolve_model(model, model_path)
     gate_options = dict(
         enable_gate=enable_gate,
@@ -176,6 +329,62 @@ def sort(
         min_secondary_channels=min_secondary_channels,
     )
     gate_settings = resolve_gate(config, profile, **gate_options)
+
+    is_standard_model = (
+        config.get("chunk_len") == 2500
+        and config.get("detector_architecture", {}).get("d_model") == 256
+        and config.get("huidurep_architecture", {}).get("embedding_dim") == 64
+    )
+    has_local_only_opts = (
+        not enable_gate
+        or gate_fn is not None
+        or direct_keep is not None
+        or primary_snr is not None
+        or secondary_snr is not None
+        or min_secondary_channels is not None
+        or neighborhood_mode != "dense"
+        or target_units is not None
+        or postprocessing is not None
+        or profile != "d1"
+    )
+    min_seg_frames = min(recording.get_num_samples(segment_index=s) for s in range(recording.get_num_segments()))
+    if pipeline == "full":
+        use_full = True
+    elif pipeline == "local":
+        use_full = False
+    else:
+        use_full = (
+            is_standard_model
+            and not has_local_only_opts
+            and abs(float(fs) - 30000.0) < 1e-6
+            and min_seg_frames >= 30000
+        )
+
+    if use_full:
+        full_det_batch = 4 if detector_batch is None else int(detector_batch)
+        return _sort_full_engine(
+            recording,
+            folder,
+            model=model,
+            model_path=model_path,
+            config=config,
+            model_info=model_info,
+            resolved_device=resolved_device,
+            seed=int(seed),
+            verbose=bool(verbose),
+            detector_batch=full_det_batch,
+            threshold=threshold,
+            engine_kwargs=engine_kwargs,
+        )
+
+    detector_batch = int(checked_det_batch)
+    if verbose:
+        print(
+            f"VanillaSort: device={resolved_device}, {recording.get_num_channels()} channels, "
+            f"{recording.get_num_segments()} segments, {len(patches)} neighborhoods per segment",
+            flush=True,
+        )
+        print("Resolving model checkpoints (the first run may download weights)", flush=True)
     if folder is not None:
         folder.mkdir(parents=True, exist_ok=True)
     started = time.perf_counter()
