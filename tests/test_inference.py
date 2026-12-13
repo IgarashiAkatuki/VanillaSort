@@ -285,3 +285,20 @@ def test_hub_cache_and_integrity(monkeypatch, tmp_path):
     monkeypatch.setattr(huggingface_hub, "hf_hub_download", unavailable)
     with pytest.raises(RuntimeError, match="model_path for offline use"):
         checkpoints.resolve_model()
+
+
+def test_full_engine_surface_and_assets(recording, tiny_model):
+    from vanillasort.checkpoints import DEFAULT_EVENT_POLICY, default_scorer_weights_path
+
+    assert callable(vanillasort.sort_recording)
+    assert len(DEFAULT_EVENT_POLICY) == 5
+    weights_path = default_scorer_weights_path()
+    assert weights_path.is_file()
+    with np.load(weights_path, allow_pickle=False) as weights:
+        assert {"w1", "b1", "w2", "b2", "ws", "wh", "wo", "bias"}.issubset(weights.files)
+    with pytest.raises(ValueError, match="pipeline must be"):
+        vanillasort.sort(recording, pipeline="invalid")
+    rec_25k = NumpyRecording([recording.get_traces(segment_index=0)], 25000, channel_ids=recording.channel_ids)
+    rec_25k.set_dummy_probe_from_locations(recording.get_channel_locations())
+    with pytest.raises(ValueError, match="30000 Hz"):
+        vanillasort.sort(rec_25k, model_path=tiny_model, device="cpu", verbose=False, pipeline="full")

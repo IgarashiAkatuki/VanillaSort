@@ -11,6 +11,12 @@ PACKAGE = Path(__file__).resolve().parent
 MODEL = json.loads((PACKAGE / "configs/default_model.json").read_text(encoding="utf-8"))
 MODEL_VERSION = MODEL["version"]
 CHECKPOINT_HASHES = {key: item["sha256"] for key, item in MODEL["files"].items()}
+DEFAULT_EVENT_POLICY = (0.29, 0.34, 0.25, 0.8, 0.03)
+
+
+def default_scorer_weights_path() -> Path:
+    """Return the path to the bundled compact float32 event-calibration weights."""
+    return PACKAGE / "configs" / "small_weights.npz"
 
 
 def file_hash(path):
