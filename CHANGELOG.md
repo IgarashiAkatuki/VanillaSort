@@ -2,33 +2,115 @@
 
 ## 0.3.0 — 2026-12-13
 
-### Added and changed
+Major release upgrading VanillaSort from the `v0.2.2` local four-channel patch
+pipeline to a complete end-to-end, drift-aware multichannel spike sorting engine
+(`vanillasort.engine`), while keeping full compatibility with the existing
+local-patch workflow, CLI, and pretrained model checkpoints.
 
-- Integrate the complete 4-stage drift-aware multichannel sorting engine
-  (`vanillasort.engine`) as the default full-recording pipeline in
-  `vanillasort.sort()` and `vanillasort.sort_recording()`:
-  - **Stage 1 (`frontend.py`)**: Pipelined GIL-free Numba blind non-rigid motion
-    estimation, streaming asynchronous `StreamingColumnCache`, neural detector
-    (`fp32_ref` + `flash2-packed`) + physical SNR gate + duration-invariant
-    `huidu_mode="auto"` (`HybridHuidu32` / `FastHuidu32Fused`) with overlapped
-    CPU snippet preparation, zero-IPC ThreadPool local GMM (`gmm_fit_cap=16000`),
-    fragment-aware local merge, drift tracking, adaptive prefetch for large
-    probes, and overlapped GPU spatial whitening.
-  - **Stage 2 (`voltage_engine.py`)**: Whitened pre-curation (`curation_mode="whitened"`)
-    eliminating redundant raw-voltage curation passes, followed by 2-pass
-    drift-aware bump-bracketing whitened voltage template matching.
-  - **Stage 3 (`topology.py`)**: Single-pass unified structural cleanup
-    (grid split, coincidences, fragment joins, noise pruning with unfitted
-    wingless pruning, refractory/spatial split, and adaptive fragment links).
-  - **Stage 4 (`scoring.py`, `residual_discover.py`)**: GPU calibrated event
-    scoring (`configs/small_weights.npz`, 5.5 KB pure float32 weights) with
-    clean-unit trim budget conservation and residual weak-unit discovery.
-- Add `pipeline={"auto", "full", "local"}` and `engine_kwargs` to
-  `vanillasort.sort()`, plus `vanillasort.sort_recording()` for direct access to
-  the full engine and detailed stage audits.
-- Bundle `configs/small_weights.npz` and optional Windows SM120
-  `local_flash_sm120.cubin` in package data, and declare `numba>=0.59` and
-  `tqdm>=4.65` in `pyproject.toml`.
+### Added
+
+- **End-to-end 4-stage drift-aware multichannel engine (`vanillasort.engine`)**:
+  - **Stage 1 — Motion estimation, neural front-end & local clustering
+    (`motion_field.py`, `frontend.py`, `nn_engines.py`, `stage3_merge.py`,
+    `signal_kernels.py`)**:
+    - Blind rigid and statistically-gated multi-band non-rigid depth motion
+      estimation using edge-preserving Cauchy-IRLS temporal regularization and
+      probe-pitch bilateral smoothing (handling both abrupt step bumps and
+      gradual non-rigid drift without ground truth), adaptive `1 s`/`2 s` time
+      binning, half-split cross-validation with automatic rigid fallback, and
+      geometry-scaled lag ceilings.
+    - Pipelined 1-reader + multi-thread GIL-free Numba localization
+      (`fast_localize_pipelined`), Kriging spatial registration, and
+      RAM-budgeted asynchronous `StreamingColumnCache` with adaptive prefetching
+      for large probes (64–384+ channels).
+    - High-throughput VanillaDet detection with double-buffered GPU execution,
+      background Numba peak finding, and optional packed FP32 local
+      FlashAttention (`flash2-packed` with bundled Windows SM120
+      `local_flash_sm120.cubin` and automatic PyTorch fallback).
+    - Duration-invariant HuiduRep embedding (`huidu_mode="auto"`, combining
+      `HybridHuidu32` and pure-IEEE-FP32 `FastHuidu32Fused` CUDA Graphs with
+      fused Tile-16 attention) overlapped with CPU snippet preparation.
+    - Zero-IPC multi-threaded local GMM clustering with deterministic strided
+      subsample fitting (`gmm_fit_cap=16000`) and exact full-event prediction,
+      channel-count-invariant fragment-aware local cluster merging
+      (`stage3_merge.py`), and full cross-probe drift tracking.
+  - **Stage 2 — Spatial whitening & drift-aware voltage template matching
+    (`voltage_engine.py`, `gpu_matching.py`, `unified_curation.py`)**:
+    - Single-pass GPU spatial ZCA shrinkage whitening (`gpu_whiten_array`) into
+      shared read-only RAM reused across all downstream stages.
+    - Parallelized whitened pre-curation (`curation_mode="whitened"`) with
+      Numba waveform subtraction and held-out evidence scoring, plus a
+      flood-triggered early wingless-noise gate (`early_noise_gate`) before
+      full template matching.
+    - Two-pass bump-bracketing, drift-coherent whitened voltage template
+      matching (`motion_voltage_grid`, 4-stream lock-free GPU rank-2 projected
+      candidates via exact `24×24` Gram eigendecomposition, Numba quickselect
+      templates, and bounded template memoization).
+  - **Stage 3 — Single-pass unified topological cleanup
+    (`topology.py`, `unified_post.py`)**:
+    - Zero-copy streaming grid residual splitting (`streaming_grid_splits`)
+      with automatic multi-way crowded unmixing on high-density probes.
+    - Coincidence reconciliation, single-profile-build drift-warped fragment
+      linking (`noise_open` and `adaptive` trough-merge passes),
+      self-calibrating held-out noise-unit pruning (empirical
+      noise-autocorrelation wing testing with refractory-dip protection), and
+      drift-aligned refractory and spatial-mode splitting.
+  - **Stage 4 — Calibrated event scoring & residual weak-unit discovery
+    (`scoring.py`, `residual_discover.py`, `configs/small_weights.npz`)**:
+    - GPU-accelerated event feature extraction and bundled compact pure-FP32
+      event scorer (`configs/small_weights.npz`, 5.5 KB), featuring `O(N)`
+      single-pass unit bucketing, incremental template-grid reuse,
+      convergence-based Pass-2 skipping, and global clean-unit trim-budget
+      conservation (`f1 + f2 <= trim_cap`) to avoid over-trimming bursting
+      neurons.
+    - Streaming GPU residual weak-unit discovery from whitened residuals after
+      32-channel + first-derivative (`dh/dt`) sub-sample peeling, with
+      local-epoch seeding, alternate-second cross-fold validation, sign-reversed
+      decoy FDR, refractory/lock checks, full-recording drift-tracked GPU
+      rescanning, and targeted post-residual split/fragment refinement.
+  - **Progress reporting (`verbose_logger.py`)**: Live 1-second-heartbeat `tqdm`
+    progress bar with stage breakdown, ETA, and RAM/VRAM telemetry in
+    interactive consoles, compact ASCII milestone logging in non-TTY streams,
+    and silent execution when `verbose=False`.
+- **Public API & assets**:
+  - Export `vanillasort.sort_recording()` for direct access to the full engine
+    and detailed stage audits `(sorting, audit, decisions, ledger, additions)`.
+  - Add `pipeline={"auto", "full", "local"}` and `engine_kwargs` to
+    `vanillasort.sort()`.
+  - Add `DEFAULT_EVENT_POLICY` and `default_scorer_weights_path()` in
+    `vanillasort.checkpoints`.
+  - Add unit test `test_full_engine_surface_and_assets` covering the new API
+    surface, bundled scorer weights, and pipeline validation.
+
+### Changed
+
+- **Default multichannel routing in `vanillasort.sort()`**:
+  - Standard 30 kHz multichannel recordings (`>= 4` channels, `>= 1 s` per
+    segment) using the published pretrained checkpoints now default to the full
+    4-stage drift-aware engine (`pipeline="auto"`), including multi-segment
+    recordings and `sorting/`, `events.npz`, and `run.json` output persistence
+    with `pipeline="full"` and per-segment audits.
+  - Change `detector_batch` default in `vanillasort.sort()` to `None`
+    (resolving to `4` for the full engine and `8` for the local-patch pipeline).
+- **Packaging and dependencies**:
+  - Bump version from `0.2.2` to `0.3.0`.
+  - Declare `numba>=0.59` and `tqdm>=4.65` in `pyproject.toml`, and relax exact
+    version pins in `requirements.txt` to compatible lower bounds.
+  - Include `configs/*.npz` and `engine/_legacy/*.cubin` in setuptools
+    `package-data`, and update Ruff per-file lint ignores for
+    `src/vanillasort/engine/**/*.py`.
+
+### Documentation
+
+- Consolidate detailed English and Chinese tutorials, CLI/API/SpikeInterface
+  guides, configuration references, architecture notes, paper results,
+  profiling reports, and release procedures into the repository's bilingual
+  [GitHub Wiki](https://github.com/IgarashiAkatuki/VanillaSort/wiki)
+  ([`3079d64`](https://github.com/IgarashiAkatuki/VanillaSort/commit/3079d6448a899dad2eecab4fb42c4c78da32d237)).
+- Replace verbose in-repo guides (`README.md`, `README.zh-CN.md`,
+  `docs/spikeinterface.md`, `docs/performance-pr4832.md`, `docs/releasing.md`)
+  with concise landing pages linking to the Wiki, add `docs/README.md`, and
+  point `[project.urls].Documentation` in `pyproject.toml` to the Wiki.
 
 ### Performance
 
@@ -37,24 +119,28 @@ random background noise and rigid/non-rigid drift, mean 274.2 GT units):
 
 - **Accuracy**: `Micro F1 = 0.9343`, `Macro F1 = 0.9024`, `SNR ≥ 3 F1 = 0.9684`,
   `SNR 3–6 F1 = 0.8504`, `Precision = 0.9443`, `Recall = 0.9246`,
-  `Well-Detected (SNR ≥ 3) = 94.0%`, mean output `286.0` units (`1.04× GT`).
+  `Well-Detected (SNR ≥ 3) = 94.0%` mean across recordings (`2,863 / 3,034`,
+  `94.4%` pooled), mean output `286.0` units (`1.04× GT`).
 - **Comparison vs Kilosort4** (`6/5` and `5/4`, all 12 cases): wins **12/12**
   simultaneously on Precision (`+15.5` / `+25.8 pp`), Recall (`+5.2` / `+2.7 pp`),
   Micro F1 (`+10.5` / `+15.7 pp`), Macro F1 (`+4.8` / `+2.6 pp`), and SNR ≥ 3
   (`+4.6` / `+2.9 pp`), plus `+15.8` / `+4.9 pp` on weak drifting SNR 3–6 units.
-- **Runtime**: mean `681.3 s` (128ch × 600s) and `1522.5 s` (256ch × 600s) on
-  RTX 5080, `1.19×` faster overall (`1.23×` on 256ch) than the prior unrefactored
-  multichannel baseline.
+- **Runtime**: mean `681.3 s` (128ch × 600 s) and `1522.5 s` (256ch × 600 s) on
+  an RTX 5080 GPU.
 
 ### Compatibility
 
-- Standard 30 kHz multichannel recordings (>= 1 s) using the published pretrained
-  weights automatically run the full 4-stage engine via `vanillasort.sort()` and
-  SpikeInterface `run_sorter("vanillasort", ...)`.
+- Standard 30 kHz multichannel recordings (`>= 4` channels, `>= 1 s`) using the
+  published pretrained weights automatically run the full 4-stage engine via
+  `vanillasort.sort()` and SpikeInterface `run_sorter("vanillasort", ...)`.
 - Legacy local-patch options (`gate_fn`, `target_units`, `postprocessing`,
-  `enable_gate=False`, `neighborhood_mode="cover"`, non-30 kHz sampling rates,
-  or custom tiny test models) continue to work through `pipeline="auto"` or
-  explicit `pipeline="local"`.
+  `enable_gate=False`, `direct_keep`, `primary_snr`, `secondary_snr`,
+  `min_secondary_channels`, `profile="canonical"`, `neighborhood_mode="cover"`,
+  non-30 kHz sampling rates, segments shorter than 1 s, or custom test models)
+  continue to work transparently via `pipeline="auto"` or explicit
+  `pipeline="local"`.
+- The four-channel `vanillasort` CLI (`cli.py`) retains its existing workflow
+  and arguments unchanged.
 - Top-level `import vanillasort` remains lazy (does not eagerly import `torch`,
   `huggingface_hub`, or `numba`).
 - Model checkpoints remain unchanged (`hybrid-janelia-2026.09`, pinned Hugging
