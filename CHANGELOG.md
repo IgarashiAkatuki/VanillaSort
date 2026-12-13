@@ -154,11 +154,6 @@ random background noise and rigid/non-rigid drift, mean 274.2 GT units):
   confirm zero external path or module dependencies.
 - `pytest tests` passes all 19 package tests (1 optional wrapper test skipped
   when the updated SpikeInterface wrapper is absent).
-- End-to-end hermetic verification confirms deterministic spike-for-spike
-  SHA-256 reproducibility on both dense 64-channel (`held_64_u100_p10`, 95 units
-  / 47,739 spikes) and strong non-rigid drifting 128-channel (`drift_128_c04`,
-  171 units / 80,309 spikes) recordings, silent `verbose=False` execution, and
-  bit-exact `output_folder` reload.
 
 ## 0.2.2 — 2026-10-20
 
