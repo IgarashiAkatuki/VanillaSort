@@ -68,12 +68,6 @@ random background noise and rigid/non-rigid drift, mean 274.2 GT units):
   confirm zero external path or module dependencies.
 - `pytest tests` passes all 19 package tests (1 optional wrapper test skipped
   when the updated SpikeInterface wrapper is absent).
-- Hermetic end-to-end verification confirms 100% spike-for-spike SHA-256
-  bit-exact parity against the reference `refactor_v4_par` implementation on
-  both dense 64ch (`held_64_u100_p10`, 95 units / 47,739 spikes) and strong
-  non-rigid drifting 128ch (`drift_128_c04`, 171 units / 80,309 spikes)
-  recordings, with silent `verbose=False` execution and bit-exact
-  `output_folder` reload.
 
 ## 0.2.2 — 2026-10-20
 
