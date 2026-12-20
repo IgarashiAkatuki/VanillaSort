@@ -4,6 +4,14 @@
 
 VanillaSort 将 **VanillaDet** 尖峰检测、**HuiduRep** 波形表征和 **VanillaCluster** 聚类结合，用于细胞外多通道记录的尖峰分选。通过 CLI、Python API 或 SpikeInterface，可获得尖峰时间与神经元单元分配。
 
+> **项目政策**
+>
+> **凡有 Claude 或其他 Anthropic 产品参与的贡献，即使经过人工审核，我们也不接收、不合并。** 通过其他代理间接调用同样适用。我们也反对用这些工具拉取、阅读、分析或修改 VanillaSort 源码，以及开发其 fork、衍生项目或集成模块。
+>
+> 政策只看本次涉及 VanillaSort 的工作。使用 SpikeInterface 和其他依赖库无需追溯其开发历史。开发者过去或现在使用 Claude 处理无关任务，不影响参与本项目。
+>
+> 每次向 PR 分支推送前以及提交 PR 前，必须由人类审核全部改动。只有人类可以创建 PR，包括草稿 PR。详见[贡献指南](https://github.com/IgarashiAkatuki/VanillaSort/blob/main/CONTRIBUTING.md#贡献指南)和 [AGENTS 指南](https://github.com/IgarashiAkatuki/VanillaSort/blob/main/AGENTS.md)。[GNU AGPLv3](https://github.com/IgarashiAkatuki/VanillaSort/blob/main/LICENSE) 许可保持不变。
+
 <p align="center">
   <a href="https://raw.githubusercontent.com/IgarashiAkatuki/VanillaSort/main/assets/vanilla.jpg"><img src="https://raw.githubusercontent.com/IgarashiAkatuki/VanillaSort/main/assets/vanilla.jpg" alt="Vanilla, our Maine Coon cat" width="320"></a>
   <br>

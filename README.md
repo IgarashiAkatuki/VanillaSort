@@ -4,6 +4,14 @@
 
 VanillaSort combines **VanillaDet** spike detection, **HuiduRep** waveform representations, and **VanillaCluster** clustering for extracellular multichannel recordings. Use the CLI, Python API, or SpikeInterface to obtain spike times and neuronal-unit assignments.
 
+> **Project policy**
+>
+> **We do not accept or merge contributions involving Claude or any other Anthropic product, even after human review.** This includes indirect use through other agents. We also oppose using these tools to fetch, read, analyze or modify VanillaSort source or to develop forks, derivatives or integrations.
+>
+> This policy applies to the specific VanillaSort task. You can use SpikeInterface and other dependencies regardless of their development history. Past or current use of Claude for unrelated work is fine.
+>
+> A human must review the full diff before each push to a PR branch and before submission. Only a human may open a PR, including a draft. See the [contribution guide](https://github.com/IgarashiAkatuki/VanillaSort/blob/main/CONTRIBUTING.md) and [agent instructions](https://github.com/IgarashiAkatuki/VanillaSort/blob/main/AGENTS.md). The [GNU AGPLv3](https://github.com/IgarashiAkatuki/VanillaSort/blob/main/LICENSE) remains unchanged.
+
 <p align="center">
   <a href="https://raw.githubusercontent.com/IgarashiAkatuki/VanillaSort/main/assets/vanilla.jpg"><img src="https://raw.githubusercontent.com/IgarashiAkatuki/VanillaSort/main/assets/vanilla.jpg" alt="Vanilla, our Maine Coon cat" width="320"></a>
   <br>
