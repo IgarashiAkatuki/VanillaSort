@@ -44,6 +44,7 @@ import torch
 
 _HERE = Path(__file__).resolve().parent
 
+from .adapter import select_engine
 from vanillasort.engine._legacy import raw_fast
 from vanillasort.engine._legacy import refractory_split
 from vanillasort.engine._legacy import macro_precision_sort as released
@@ -121,7 +122,7 @@ def sort_recording(
     gpu_post=True,
     **native_options,
 ):
-    """Clean 5-stage refactored VanillaSort with identical drop-in public interface."""
+    """Run the full sorter. Explicit classic options keep the original engine."""
     if scorer not in (None, "trees", "small"):
         raise ValueError("scorer must be None, 'trees', or 'small'")
     if device == "auto":
@@ -454,6 +455,12 @@ def sort_recording(
         audit["cpu_waveform_post"] = dict(**template_session.stats, split_residuals=split_report)
     audit["end_to_end_seconds"] = perf_counter() - start
     return result, audit, decisions, ledger, added
+
+
+# Keep the original argument list (including stage_workers) on the public
+# function, and a direct, non-dispatching entry for classic-only controls.
+_sort_classic = sort_recording
+sort_recording = select_engine(_sort_classic)
 
 
 def main(argv=None):

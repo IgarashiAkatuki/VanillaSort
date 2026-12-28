@@ -10,24 +10,24 @@ if TYPE_CHECKING:
 
 
 def sort_recording(recording: BaseRecording, work_folder=None, **kwargs):
-    """Run the full 4-stage drift-aware VanillaSort engine directly.
+    """Run the full drift-aware VanillaSort engine on one segment.
 
     Returns ``(sorting, audit, decisions, ledger, additions)``.
     Accepts ``model="default"``, ``model_path=...``, ``device="auto"``,
     ``verbose=False``, and all engine configuration keyword arguments.
     """
-    from .engine.pipeline import sort_recording as _engine_sort_recording
+    from .engine.adapter import run_segment
 
-    return _engine_sort_recording(recording, work_folder, **kwargs)
+    return run_segment(recording, work_folder, kwargs)
 
 
 def _json_safe(value):
     import numpy as np
 
     if isinstance(value, np.ndarray):
-        return value.tolist()
+        return _json_safe(value.tolist())
     if isinstance(value, np.generic):
-        return value.item()
+        return _json_safe(value.item())
     if isinstance(value, Path):
         return str(value)
     if isinstance(value, dict):
@@ -63,7 +63,7 @@ def _sort_full_engine(
     from spikeinterface.core import NumpySorting, append_sortings
 
     from . import __version__
-    from .engine.pipeline import sort_recording as _engine_sort_recording
+    from .engine.adapter import run_segment
 
     fs = recording.get_sampling_frequency()
     if abs(float(fs) - 30000.0) > 1e-6:
@@ -100,7 +100,8 @@ def _sort_full_engine(
         for seg in range(n_seg):
             seg_rec = recording if n_seg == 1 else recording.select_segments([seg])
             seg_work = tmp_root / f"seg{seg}"
-            seg_sorting, seg_audit, *_ = _engine_sort_recording(seg_rec, seg_work, **extra)
+            resolved = config if extra["model"] == model and extra["model_path"] == model_path else None
+            seg_sorting, seg_audit, *_ = run_segment(seg_rec, seg_work, extra, resolved=resolved, details=False)
             seg_audits.append(seg_audit)
             sv = seg_sorting.to_spike_vector()
             seg_units = np.asarray(seg_sorting.unit_ids)
@@ -112,17 +113,27 @@ def _sort_full_engine(
                 labels = np.empty(0, dtype=np.int64)
             times_list.append(times)
             labels_list.append(labels)
-            if n_seg == 1:
-                seg_sortings.append(seg_sorting)
-            else:
-                unit_dict = {
-                    int(next_unit + idx): times[labels == (next_unit + idx)]
-                    for idx in range(len(seg_units))
-                }
-                seg_sortings.append(NumpySorting.from_unit_dict(unit_dict, sampling_frequency=fs))
+            seg_sortings.append(seg_sorting)
             next_unit += len(seg_units)
 
-    sorting = seg_sortings[0] if n_seg == 1 else append_sortings(seg_sortings)
+    if n_seg == 1:
+        sorting = seg_sortings[0]
+    else:
+        # Segment-local units have separate IDs, but append_sortings requires a
+        # shared unit table. Build each segment explicitly to retain empty tails.
+        unit_ids = np.arange(next_unit, dtype=np.int64)
+        sorting = append_sortings(
+            [
+                NumpySorting.from_samples_and_labels(t, y, fs, unit_ids=unit_ids)
+                for t, y in zip(times_list, labels_list)
+            ]
+        )
+        nonempty = [item for item in seg_sortings if len(item.unit_ids)]
+        if not nonempty:
+            sorting.set_property("main_channel_id", channel_ids[:0])
+        elif all("main_channel_id" in item.get_property_keys() for item in nonempty):
+            channels = np.concatenate([item.get_property("main_channel_id") for item in nonempty])
+            sorting.set_property("main_channel_id", channels)
     sorting.annotate(vanillasort_version=__version__, model_version=model_info["version"], pipeline="full")
 
     if folder is not None:
@@ -195,7 +206,7 @@ def sort(
     recording : spikeinterface.core.BaseRecording
         Raw traces on a common voltage scale, with finite 2D channel locations
         in micrometres. Each group/shank must contain at least four channels.
-        Larger groups use experimental nearest-four neighborhoods. The input
+        Local mode uses nearest-four neighborhoods for larger groups. The input
         sampling frequency is preserved; no resampling is performed.
     output_folder : str or Path, optional
         New/empty folder for sorting/, events.npz, per-patch results and run.json.
@@ -206,13 +217,13 @@ def sort(
     device : str, default "auto"
         "cpu", "cuda", "cuda:N", or "auto" (CUDA if available, otherwise CPU).
     seed : int, default 0
-        Fixed GMM initialization and PyTorch seed. No automatic K selection.
+        Random seed. Use 42 to match the evaluated full engine.
     verbose : bool, default True
         Print progress for preprocessing, detection, embedding and clustering.
     model_path : str or Path, optional
         Local model directory or combined .pt checkpoint; see checkpoints.py.
     components : int, default 22
-        GMM K per neighborhood/segment. Nonempty patches with fewer events than
+        Local mode GMM K per neighborhood/segment. Nonempty patches with fewer events than
         K raise an error; choose K for your data. Empty patches return no units.
     profile : {"d1", "canonical"}, default "d1"
         Published preprocessing and threshold profile.
@@ -220,7 +231,8 @@ def sort(
         Enable event gating after the detection score threshold. False disables
         the SNR gate; thresholding, peak/NMS selection and ownership still run.
     threshold : float in [0, 1], optional
-        Minimum detector sigmoid score, inclusive. None uses the model profile
+        Minimum detector sigmoid score, inclusive. None uses the full detector
+        default (0.18) in six-stage mode or the local model profile
         (published d1: 0.039; canonical: 0.038). This is not an amplitude threshold.
     gate_fn : callable, optional
         gate_fn(context) replaces the built-in SNR gate and requires enable_gate=True.
@@ -254,9 +266,17 @@ def sort(
         than target_units are available. on_shortfall="return_available" permits
         fewer units; anchor_policy="supplement" explicitly permits weak clusters.
 
+    pipeline : {"auto", "full", "local"}, default "auto"
+        Auto selects the full engine for standard 30 kHz recordings of at
+        least one second per segment, unless a local-only option is set.
+        Local preserves four-channel patch sorting and custom gates.
+    engine_kwargs : dict, optional
+        Full-engine options. Use gmm_seed to override seed. Classic-only
+        controls retain the original four-stage implementation.
+
     Notes
     -----
-    Detection is chunked and traces are read in bounded blocks, but exact
+    In local mode, detection is chunked and traces are read in bounded blocks, but exact
     filtering/normalization still requires a complete four-channel segment in
     RAM. A memory check runs before reading. Event storage grows with duration.
     Segments are sorted independently with distinct unit IDs; cross-segment
@@ -273,6 +293,7 @@ def sort(
 
     from . import __version__
     from .checkpoints import resolve_model
+    from .engine.adapter import supports_model
     from .gating import resolve_gate
     from .geometry import deduplicate_events, local_neighborhoods
     from .pipeline import run_pipeline
@@ -330,11 +351,6 @@ def sort(
     )
     gate_settings = resolve_gate(config, profile, **gate_options)
 
-    is_standard_model = (
-        config.get("chunk_len") == 2500
-        and config.get("detector_architecture", {}).get("d_model") == 256
-        and config.get("huidurep_architecture", {}).get("embedding_dim") == 64
-    )
     has_local_only_opts = (
         not enable_gate
         or gate_fn is not None
@@ -354,7 +370,7 @@ def sort(
         use_full = False
     else:
         use_full = (
-            is_standard_model
+            supports_model(config)
             and not has_local_only_opts
             and abs(float(fs) - 30000.0) < 1e-6
             and min_seg_frames >= 30000

@@ -1,8 +1,73 @@
-# VanillaSort 🐾
+# VanillaSort 0.4.0 · Vanilla Chocolate
 
-[English](https://github.com/IgarashiAkatuki/VanillaSort/blob/main/README.md) | **简体中文**
+[English](README.md) · **简体中文** · [更新日志](CHANGELOG.md) · [模块索引](docs/modules.md)
 
-VanillaSort 将 **VanillaDet** 尖峰检测、**HuiduRep** 波形表征和 **VanillaCluster** 聚类结合，用于细胞外多通道记录的尖峰分选。通过 CLI、Python API 或 SpikeInterface，可获得尖峰时间与神经元单元分配。
+VanillaSort 用于从多通道细胞外记录中识别神经元及其放电时间。**VanillaDet** 负责尖峰检测，**HuiduRep** 提取波形表征，**VanillaCluster** 完成聚类。
+
+## 0.4.0 主要更新
+
+**Vanilla Chocolate** 将六阶段全长分选流程接入现有 Python API。流程依次进行漂移估计、尖峰检测、HuiduRep 适配、波形去噪、模板发现和模板匹配。
+
+- 首轮拆分、合并和质量筛选后，**二次匹配只处理选中的单元及其竞争邻居**。随后从残差中寻找弱单元，筛选最终事件。
+- 对于 **4–10 通道探针**，HuiduRep 在网络内部复制通道以填满 11 个输入位，解码后合并同一电极的输出。`main_channel_id` 仍指向物理电极。
+- 处理**多段记录**时，每段独立分配单元 ID，空段也保留在原位置。
+- **从 0.3.0 升级**时，`sort` 和 `sort_recording` 的函数签名、四通道 CLI 和预训练权重保持不变。完整引擎新增 `faiss-cpu>=1.8` 依赖，使用 CUDA 时也由它执行近邻搜索。
+
+## 首次安装自检
+
+从本地仓库安装时，先运行 `python -m pip install .`。随后在 Python 中调用自检函数，无需准备自己的记录。
+
+```python
+import vanillasort as vs
+
+report = vs.self_test()
+```
+
+自检会导入依赖、加载真实模型权重，用内置的 2 秒四通道信号运行六阶段分选。为缩短等待时间，自检会减少训练轮数。它会检查结果是否非空，重新读取 SpikeInterface 排序对象、`events.npz` 和 `run.json`，完成后清理临时输出。首次运行可能会下载并缓存标准模型权重。
+
+成功时会显示 `VanillaSort self-test PASSED`，返回的字典包含运行设备、单元数、尖峰数、耗时和依赖版本。失败时会抛出异常。可用 `vs.self_test(device="cpu")` 单独测试 CPU，用 `model_path=...` 指定本地标准权重，或用 `verbose=False` 关闭进度输出。原有的 CLI 参数 `--self-test` 仍检查四通道局部分选流程。
+
+## 分选一条记录
+
+下面的 `recording` 是带二维电极坐标的 SpikeInterface `BaseRecording`，坐标单位为微米。
+
+```python
+import vanillasort as vs
+
+sorting = vs.sort(recording, output_folder="vs_run", seed=42, verbose=True)
+```
+
+使用标准模型时，`pipeline="auto"` 对 30 kHz、至少 4 通道且每段至少 1 秒的记录启用六阶段流程。自定义门控等局部选项会启用局部分选。公开接口的默认种子仍为 0，复现 `2026-12-27-log-rate` 评测配置请使用 42。
+
+| 需求 | 用法 |
+| --- | --- |
+| 确认运行的引擎 | 查看 `vs_run/run.json` 中的 `audits[0].engine` 是否为 `six_stage`。同一目录下还有 `sorting/` 和 `events.npz`。 |
+| 检查单段结果 | `vs.sort_recording(recording, work_folder, gmm_seed=42)` 返回 `(sorting, audit, decisions, ledger, additions)`。六阶段的 `ledger` 记录最终输出事件，审计字段随实际处理阶段变化。 |
+| 保留四通道局部分选 | 调用 `vs.sort` 时指定 `pipeline="local"`。 |
+| 使用旧版完整引擎 | 通过 `engine_kwargs` 传入 `gmm_workers`、`tracking_mode` 或 `event_policy` 等旧版专用参数。 |
+
+## 引擎模块
+
+[主流程](src/vanillasort/engine/sorter.py) 负责依次调用各阶段。下列 42 个模块都位于 [`src/vanillasort/engine/`](src/vanillasort/engine/) 同一层级。[模块索引](docs/modules.md) 列出每个文件的职责和源码链接，也收录局部分选、模型及旧版兼容代码。
+
+<details>
+<summary>按职责查看全部 42 个模块</summary>
+
+| 职责 | 模块名 |
+| --- | --- |
+| 接口与流程 | `adapter`, `recording`, `sorter`, `results` |
+| 配置与运行环境 | `settings`, `state`, `runtime`, `progress` |
+| 信号存取 | `buffers`, `streaming`, `windows` |
+| 阶段 1 · 预处理 | `preparation`, `whitening`, `drift` |
+| 阶段 2–4 · 检测与去噪 | `detection`, `distillation`, `denoising` |
+| 阶段 5 · 模板发现 | `discovery`, `graph`, `clustering`, `metrics` |
+| 阶段 6 · 模板与首次匹配 | `fitting`, `bank`, `waveforms`, `pursuit`, `verification` |
+| 阶段 6 · 残差计算 | `subtraction`, `peeling` |
+| 阶段 6 · 单元筛选 | `curation`, `splitting`, `merging`, `quality` |
+| 阶段 6 · 二次匹配与重分配 | `rematching`, `rescue`, `reassignment`, `reconciliation` |
+| 阶段 6 · 最终筛选 | `finishing`, `refinement`, `recovery`, `artifacts`, `deduplication`, `fragments` |
+
+</details>
 
 > **项目政策**
 >
