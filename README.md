@@ -13,6 +13,47 @@ VanillaSort identifies the firing times of individual neurons in multichannel ex
 - For **multi-segment recordings**, each segment receives distinct unit IDs. Empty segments retain their place in the returned sorting.
 - **Upgrading from 0.3.0** preserves the signatures of `sort` and `sort_recording`, the four-channel CLI and the pinned model weights. The full sorter adds `faiss-cpu>=1.8` for neighbor search, including on CUDA systems.
 
+## Pareto Dominance over Kilosort 4
+
+Across 55 benchmark recordings, VanillaSort achieves strict
+Pareto dominance over the evaluated Kilosort 4 baseline in
+aggregate, simultaneously improving sorting accuracy and
+reducing computational time.
+
+- **+7.61 percentage points** in mean Micro F1
+- **+8.77 percentage points** in mean Macro F1
+- **22.16% reduction** in cumulative sorting time (1.285× speedup)
+- **35/55 recordings** with both higher Micro F1 and faster sorting
+- **0/55 recordings** where Kilosort 4 simultaneously achieves
+  higher Micro F1 and faster sorting
+
+This aggregate Pareto dominance is preserved after excluding
+overlapping recordings and when using the original KS4 9/8
+threshold configuration.
+
+| Dataset | N | Micro F1 | Δ Micro (pp) | Macro F1 | Δ Macro (pp) | Runtime (s) | Speedup |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Janelia | 26 | 0.58594 / 0.47839 | +10.755 | 0.44440 / 0.35327 | +9.113 | 1318.8 / 1318.6 | 1.000× |
+| Modular NP1 | 10 | 0.89185 / 0.87142 | +2.043 | 0.78898 / 0.72259 | +6.639 | 8026.2 / 12940.2 | 1.612× |
+| Modular Other | 7 | 0.89469 / 0.78023 | +11.446 | 0.79310 / 0.63199 | +16.111 | 1553.3 / 1918.6 | 1.235× |
+| AIND NP2 | 3 | 0.91491 / 0.81939 | +9.552 | 0.88746 / 0.73835 | +14.911 | 3902.3 / 3880.8 | 0.994× |
+| KS4_2024 | 9 | 0.95897 / 0.94808 | +1.089 | 0.93012 / 0.90613 | +2.399 | 15131.1 / 18396.7 | 1.216× |
+| **Overall** | **55** | **0.75984 / 0.68372** | **+7.612** | **0.65508 / 0.56736** | **+8.771** | **29931.6 / 38454.9** | **1.285×** |
+
+| Dataset | Micro F1 (VS / KS4) | Δ Micro (pp) | Macro F1 (VS / KS4) | Δ Macro (pp) | Runtime (s) | Speedup |
+|---|---:|---:|---:|---:|---:|---:|
+| no_drift | 0.97459 / 0.97533 | -0.074 | 0.95002 / 0.94437 | +0.565 | 1120.8 / 2264.5 | 2.020× |
+| med_drift | 0.97701 / 0.97527 | +0.174 | 0.96012 / 0.95389 | +0.624 | 1544.6 / 2175.0 | 1.408× |
+| step_drift | 0.96997 / 0.94043 | +2.954 | 0.93464 / 0.86943 | +6.520 | 1724.1 / 2154.8 | 1.250× |
+| stepNP2_drift | 0.97185 / 0.96742 | +0.443 | 0.93195 / 0.92501 | +0.693 | 1929.3 / 1936.4 | 1.004× |
+| hybrid_KS042 | 0.92820 / 0.92538 | +0.282 | 0.90187 / 0.88396 | +1.792 | 2597.0 / 1908.1 | 0.735× |
+| hybrid_ZFM01936 | 0.94112 / 0.93108 | +1.003 | 0.92032 / 0.89637 | +2.395 | 1362.9 / 1987.4 | 1.458× |
+| fast_drift | 0.97900 / 0.97291 | +0.610 | 0.94843 / 0.93833 | +1.010 | 1587.6 / 1943.6 | 1.224× |
+| high_drift | 0.97297 / 0.96384 | +0.913 | 0.94245 / 0.92344 | +1.902 | 1602.9 / 1862.0 | 1.162× |
+| hybrid_NYU37 | 0.91604 / 0.88108 | +3.495 | 0.88127 / 0.82039 | +6.088 | 1661.9 / 2165.1 | 1.303× |
+| **Overall** | **0.95897 / 0.94808** | **+1.089** | **0.93012 / 0.90613** | **+2.399** | **15131.1 / 18396.7** | **1.216×** |
+
+
 ## Check your installation
 
 From a local checkout, install the package with `python -m pip install .`. Then run the self-test without supplying a recording.
