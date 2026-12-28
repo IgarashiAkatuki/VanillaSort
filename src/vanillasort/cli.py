@@ -13,6 +13,7 @@ import psutil
 import torch
 
 from .checkpoints import resolve_model, file_hash, verify_bundle
+from .diagnostics import synthetic_example
 from .pipeline import run_pipeline
 
 
@@ -35,20 +36,6 @@ def read_input(path, coords_path=None, fs_hz=30000.0):
     if coords is None:
         raise ValueError("Supply coords[4,2] in NPZ or --coords coords.npy; channel order must match traces")
     return raw, coords, fs_hz
-
-
-def synthetic_example():
-    """Reproducible connectivity test, not a performance benchmark or real data."""
-    rng = np.random.default_rng(42)
-    fs = 30000.0
-    raw = rng.normal(0, 1, (60000, 4)).astype(np.float32)
-    t = np.arange(-30, 30)
-    spike = -np.exp(-((t / 3.0) ** 2)) + 0.35 * np.exp(-(((t - 9) / 6.0) ** 2))
-    for j, center in enumerate(range(100, len(raw) - 100, 150)):
-        amp = np.roll(np.array([8.0, 5.0, 2.0, 1.0], np.float32), j % 4)
-        raw[center - 30 : center + 30] += (spike[:, None] * amp).astype(np.float32)
-    coords = np.array([[0, 0], [20, 0], [0, 20], [20, 20]], dtype=np.float32)
-    return raw, coords, fs
 
 
 def main():

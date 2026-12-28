@@ -1,5 +1,59 @@
 # Changelog
 
+## 0.4.0 Vanilla Chocolate — 2026-12-28
+
+The full-recording sorter now uses the six-stage engine evaluated with the
+`2026-12-27-log-rate` configuration. The public Python entry points keep their
+0.3.0 signatures.
+
+### Added
+
+- Run `vanillasort.self_test()` to check imports, model loading, six-stage
+  sorting and output round trips on a built-in two-second recording.
+- Estimate drift, distill a detector from VanillaDet, adapt HuiduRep to each
+  recording, denoise waveforms, discover local templates and match spikes to
+  static or drift-specific template banks.
+- Verify first-pass events, split and merge units, and selectively rematch
+  units and their competitors. Search residuals for weak units, refine spike
+  assignments, reject artifacts and consolidate compatible fragments.
+- Support 4–10 physical channels in HuiduRep by repeating channels for its
+  11-slot input and combining replicas after decoding.
+- Organize the six-stage implementation into 42 sibling modules. See the
+  [module index](docs/modules.md) for entry points and responsibilities.
+
+### Upgrading from 0.3.0
+
+- With standard weights, `pipeline="auto"` uses the new full engine for 30 kHz
+  recordings with at least four channels and at least one second per segment.
+  Local-only settings still select the patch workflow. Classic-only full-engine
+  options still invoke the earlier implementation.
+- Keep `sort_recording`'s five return values. For the six-stage path, the ledger
+  describes emitted spikes and its weights are fitted amplitudes. Diagnostics
+  and decisions reflect the stages used. Check `audits[0].engine` in `run.json`
+  for `six_stage`.
+- Retain the default seed of 0, the existing CLI and the pinned model files.
+  Pass `seed=42` to `sort` or `gmm_seed=42` to `sort_recording` to reproduce
+  the evaluated seed.
+- Add `faiss-cpu>=1.8` for nearest-neighbor search on both CPU and CUDA setups.
+
+### Fixed
+
+- Isolate CPU working blocks before in-place spike subtraction. Verification
+  and residual recovery now leave the original whitened traces intact.
+- Preserve segment boundaries, including trailing empty segments, and assign
+  distinct unit IDs across independently sorted segments. Keep the physical
+  electrode IDs in `main_channel_id`.
+- Restore NumPy and PyTorch random state and release temporary file-backed
+  buffers when a full-engine run exits.
+
+### Validation
+
+Three full recordings (one tetrode, one static 16-channel recording and one
+drifting 16-channel recording) reproduced the archived sample indices, spike
+labels and unit IDs for all 345,753 events. Separately, 64 archived outputs
+spanning 4–384 channels passed the SpikeInterface conversion checks. The
+64-recording check used existing results and did not rerun sorting.
+
 ## 0.3.0 — 2026-12-13
 
 Major release upgrading VanillaSort from the `v0.2.2` local four-channel patch

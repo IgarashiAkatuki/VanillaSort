@@ -547,32 +547,46 @@ def apply_rotary_embedding(
     return rotated.flatten(-2)
 
 
+_LOCAL_MASK_CACHE: dict[tuple, list[tuple[int, int, int, int, torch.Tensor]]] = {}
+
+
 def _local_attention(query, key, value, window, causal, key_padding_mask):
-    """Evaluate the same local mask using bounded query tiles and key halos.
+    """Evaluate the same local mask using cached query tiles and key halos.
 
     RoPE and Q/K normalization have already been applied to the full sequence.
     Each query retains every key permitted by the original mask, including
     across tile boundaries. No recording chunks or receptive fields change.
     """
     length = query.shape[-2]
+    cache_key = (length, int(window), bool(causal), query.device)
+    tiles = _LOCAL_MASK_CACHE.get(cache_key)
+    if tiles is None:
+        tiles = []
+        for start in range(0, length, 256):
+            end = min(start + 256, length)
+            left = max(0, start - window)
+            right = end if causal else min(length, end + window)
+            rows = torch.arange(start, end, device=query.device)[:, None]
+            columns = torch.arange(left, right, device=query.device)[None, :]
+            allowed = (rows - columns).abs() <= window
+            if causal:
+                allowed = allowed & (columns <= rows)
+            tiles.append((start, end, left, right, allowed))
+        if len(_LOCAL_MASK_CACHE) > 32:
+            _LOCAL_MASK_CACHE.clear()
+        _LOCAL_MASK_CACHE[cache_key] = tiles
     outputs = []
-    for start in range(0, length, 256):
-        end = min(start + 256, length)
-        left = max(0, start - window)
-        right = end if causal else min(length, end + window)
-        rows = torch.arange(start, end, device=query.device)[:, None]
-        columns = torch.arange(left, right, device=query.device)[None, :]
-        allowed = (rows - columns).abs() <= window
-        if causal:
-            allowed = allowed & (columns <= rows)
+    for start, end, left, right, allowed in tiles:
         if key_padding_mask is not None:
-            allowed = allowed[None, None] & ~key_padding_mask[:, None, None, left:right].bool()
+            mask = allowed[None, None] & ~key_padding_mask[:, None, None, left:right].bool()
+        else:
+            mask = allowed
         outputs.append(
             F.scaled_dot_product_attention(
                 query[..., start:end, :],
                 key[..., left:right, :],
                 value[..., left:right, :],
-                attn_mask=allowed,
+                attn_mask=mask,
                 dropout_p=0.0,
             )
         )

@@ -1,8 +1,73 @@
-# VanillaSort 🐾
+# VanillaSort 0.4.0 · Vanilla Chocolate
 
-**English** | [简体中文](https://github.com/IgarashiAkatuki/VanillaSort/blob/main/README.zh-CN.md)
+**English** · [简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md) · [Module index](docs/modules.md)
 
-VanillaSort combines **VanillaDet** spike detection, **HuiduRep** waveform representations, and **VanillaCluster** clustering for extracellular multichannel recordings. Use the CLI, Python API, or SpikeInterface to obtain spike times and neuronal-unit assignments.
+VanillaSort identifies the firing times of individual neurons in multichannel extracellular recordings. It combines **VanillaDet** for detection, **HuiduRep** for waveform representations and **VanillaCluster** for clustering.
+
+## What's new in 0.4.0
+
+**Vanilla Chocolate** brings the six-stage full-recording sorter to the existing Python API. It estimates drift, detects spikes, adapts HuiduRep to the recording, denoises waveforms, discovers templates and matches spikes to units.
+
+- After splitting, merging and quality checks, a **selective second pass** rematches selected units and their competitors. The sorter then searches the residual for weak units and screens the final spike trains.
+- On **4–10 channel probes**, HuiduRep repeats channels internally to fill 11 input slots and combines the replicas after decoding. `main_channel_id` refers to a physical electrode.
+- For **multi-segment recordings**, each segment receives distinct unit IDs. Empty segments retain their place in the returned sorting.
+- **Upgrading from 0.3.0** preserves the signatures of `sort` and `sort_recording`, the four-channel CLI and the pinned model weights. The full sorter adds `faiss-cpu>=1.8` for neighbor search, including on CUDA systems.
+
+## Check your installation
+
+From a local checkout, install the package with `python -m pip install .`. Then run the self-test without supplying a recording.
+
+```python
+import vanillasort as vs
+
+report = vs.self_test()
+```
+
+The check imports the dependencies, loads the real model weights and runs the six-stage engine on a built-in two-second, four-channel signal with shorter training schedules. It verifies nonempty results and reads back the temporary SpikeInterface sorting, `events.npz` and `run.json`. The test removes its temporary outputs. The first run may download and cache the standard weights.
+
+A successful run prints `VanillaSort self-test PASSED` and returns the device, unit and spike counts, elapsed time and dependency versions. Failures raise an exception. Use `vs.self_test(device="cpu")` to test CPU execution, `model_path=...` for a local copy of the standard model or `verbose=False` for a quiet check. The existing CLI `--self-test` continues to check the local four-channel workflow.
+
+## Sort a recording
+
+The example assumes a SpikeInterface `BaseRecording` with 2D electrode locations in micrometres.
+
+```python
+import vanillasort as vs
+
+sorting = vs.sort(recording, output_folder="vs_run", seed=42, verbose=True)
+```
+
+With the standard model, `pipeline="auto"` selects the six-stage engine at 30 kHz with at least four channels and at least one second per segment. Local options such as a custom gate select the patch workflow. The public seed still defaults to 0. Use 42 to match the evaluated configuration `2026-12-27-log-rate`.
+
+| Task | How to do it |
+| --- | --- |
+| Check which engine ran | Open `vs_run/run.json` and look for `six_stage` in `audits[0].engine`. The same folder contains `sorting/` and `events.npz`. |
+| Inspect one segment | `vs.sort_recording(recording, work_folder, gmm_seed=42)` returns `(sorting, audit, decisions, ledger, additions)`. In the six-stage engine, `ledger` describes emitted events and the audit follows the stages used. |
+| Keep the local patch workflow | Pass `pipeline="local"` to `vs.sort`. |
+| Use the earlier full engine | Pass a classic-only option such as `gmm_workers`, `tracking_mode` or `event_policy` through `engine_kwargs`. |
+
+## Engine modules
+
+The [sorter](src/vanillasort/engine/sorter.py) coordinates the stages. All 42 modules listed below are siblings in [`src/vanillasort/engine/`](src/vanillasort/engine/). The [module index](docs/modules.md) links to each file and also covers the local sorter, models and compatibility code.
+
+<details>
+<summary>Show all 42 modules by responsibility</summary>
+
+| Responsibility | Module names |
+| --- | --- |
+| API and orchestration | `adapter`, `recording`, `sorter`, `results` |
+| Configuration and runtime | `settings`, `state`, `runtime`, `progress` |
+| Signal access | `buffers`, `streaming`, `windows` |
+| Stage 1 · Preprocessing | `preparation`, `whitening`, `drift` |
+| Stages 2–4 · Detection and denoising | `detection`, `distillation`, `denoising` |
+| Stage 5 · Template discovery | `discovery`, `graph`, `clustering`, `metrics` |
+| Stage 6 · Templates and first pass | `fitting`, `bank`, `waveforms`, `pursuit`, `verification` |
+| Stage 6 · Residuals | `subtraction`, `peeling` |
+| Stage 6 · Unit curation | `curation`, `splitting`, `merging`, `quality` |
+| Stage 6 · Rematching and reassignment | `rematching`, `rescue`, `reassignment`, `reconciliation` |
+| Stage 6 · Final screening | `finishing`, `refinement`, `recovery`, `artifacts`, `deduplication`, `fragments` |
+
+</details>
 
 <p align="center">
   <a href="https://raw.githubusercontent.com/IgarashiAkatuki/VanillaSort/main/assets/vanilla.jpg"><img src="https://raw.githubusercontent.com/IgarashiAkatuki/VanillaSort/main/assets/vanilla.jpg" alt="Vanilla, our Maine Coon cat" width="320"></a>
